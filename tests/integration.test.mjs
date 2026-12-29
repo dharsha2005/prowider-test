@@ -223,3 +223,17 @@ test('simulation returns clear duplicate and invalid signature results', async (
   assert.equal(duplicate.samePayment.quotaReset, false);
   assert.equal((await simulatePayment(5, 'invalid')).rejected, true);
 });
+
+test('a failed allocation rolls back the rotation and quota together', async () => {
+  const { getClient } = await import('../lib/db.js');
+  const { inAllocationTransaction } = await import('../lib/allocation.js');
+  const before = await db.collection('rotation').findOne({ _id: 1 });
+  const provider = await db.collection('providers').findOne({ _id: 1 });
+  await assert.rejects(inAllocationTransaction(await getClient(), db, async sessionDb => {
+    await sessionDb.collection('providers').updateOne({ _id: 1 }, { $inc: { quota_used: 1 } });
+    await sessionDb.collection('rotation').updateOne({ _id: 1 }, { $inc: { next_index: 1 } });
+    throw new Error('Interrupted before final assignment');
+  }), /Interrupted/);
+  assert.deepEqual(await db.collection('rotation').findOne({ _id: 1 }), before);
+  assert.deepEqual(await db.collection('providers').findOne({ _id: 1 }), provider);
+});
